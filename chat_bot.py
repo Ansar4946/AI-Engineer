@@ -2,176 +2,224 @@
 import os
 from dotenv import load_dotenv
 from openai import OpenAI
+import tiktoken
+
+
 
 
 # ==========================================
-# 1. LOAD ENVIRONMENT VARIABLES
+# 1. CHATBOT CLASS
 # ==========================================
 
-load_dotenv()
+class ChatBot:
 
-api_key = os.getenv("GROQ_API_KEY")
+    # ======================================
+    # 2. CONSTRUCTOR
+    # ======================================
 
-if not api_key:
-    raise ValueError("GROQ_API_KEY not found in .env file")
+    def __init__(self):
 
+        # Load environment variables
+        load_dotenv()
 
-# ==========================================
-# 2. CONNECT TO GROQ API
-# ==========================================
+        api_key = os.getenv("GROQ_API_KEY")
 
-llm = OpenAI(
-    api_key=api_key,
-    base_url="https://api.groq.com/openai/v1"
-)
+        if not api_key:
+            raise ValueError("GROQ_API_KEY not found in .env file")
 
-
-# ==========================================
-# 3. CONVERSATION HISTORY
-# ==========================================
-
-messages = [
-    {
-        "role": "system",
-        "content": "You are a helpful AI assistant. Give clear, friendly and informative answers."
-    }
-]
-
-
-# ==========================================
-# 4. BOT FUNCTION
-# ==========================================
-
-def bot(message):
-
-    # Add user message to conversation history
-    messages.append({
-        "role": "user",
-        "content": message
-    })
-
-    try:
-
-        # Send complete conversation to Groq
-        response = llm.chat.completions.create(
-            model="openai/gpt-oss-20b",
-            messages=messages
+        # Initialize Groq API client
+        self.llm = OpenAI(
+            api_key=api_key,
+            base_url="https://api.groq.com/openai/v1"
         )
 
-        # Extract AI response
-        response_text = response.choices[0].message.content
+        # Initialize conversation history
+        self.messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a helpful assistant. "
+                    "Your name is Neon_bot. "
+                    "Introduce yourself in the first message. "
+                    "Give short and helpful answers."
+                )
+            }
+        ]
 
-        if not response_text:
-            raise ValueError("The AI returned an empty response.")
+        # Initialize token counter
+        self.total_tokens = 0
+        self.input_tokens = 0
+        self.output_tokens = 0
+        
 
-        # Save AI response in conversation history
-        messages.append({
-            "role": "assistant",
-            "content": response_text
+    # ======================================
+    # 3. BOT METHOD
+    # ======================================
+
+    def bot(self, message):
+
+        # Add user message to history
+        self.messages.append({
+            "role": "user",
+            "content": message
         })
-
-        return response_text
-
-    except Exception:
-        # Remove failed user message from history
-        messages.pop()
-        raise
-
-
-# ==========================================
-# 5. SHOW CONVERSATION HISTORY
-# ==========================================
-
-def show_history():
-
-    print("\n========== CHAT HISTORY ==========\n")
-
-    # Skip system instructions
-    conversation = messages[1:]
-
-    if not conversation:
-        print("No conversation history found.")
-
-    else:
-        for msg in conversation:
-
-            role = msg["role"].upper()
-            content = msg["content"]
-
-            print(f"{role}: {content}\n")
-
-    print("==================================\n")
-
-
-# ==========================================
-# 6. CLEAR CONVERSATION HISTORY
-# ==========================================
-
-def clear_history():
-
-    # Keep system instructions
-    messages[:] = messages[:1]
-
-    print("Conversation history cleared!\n")
-
-
-# ==========================================
-# 7. CHAT FUNCTION
-# ==========================================
-
-def chat():
-
-    while True:
-
-        user_input = input("You: ").strip()
-
-        if user_input.lower() == "exit":
-            print("Bot: Goodbye!")
-            break
-
-        elif user_input.lower() == "history":
-            show_history()
-            continue
-
-        elif user_input.lower() == "clear":
-            clear_history()
-            continue
-
-        elif not user_input:
-            continue
 
         try:
 
-            bot_answer = bot(user_input)
+            # Send conversation to Groq API
+            response = self.llm.chat.completions.create(
+                model="openai/gpt-oss-20b",
+                messages=self.messages
+            )
 
-            print(f"\nBot: {bot_answer}\n")
+            # Extract AI response
+            response_text = response.choices[0].message.content
 
-        except Exception as error:
+            if not response_text:
+                raise ValueError("AI returned an empty response.")
 
-            print(f"\nError: {error}\n")
+            # Save AI response in history
+            self.messages.append({
+                "role": "assistant",
+                "content": response_text
+            })
+            
+            self.input_tokens += response.usage.prompt_tokens
+            self.output_tokens += response.usage.completion_tokens
+            self.total_tokens += response.usage.total_tokens
+
+            return response_text
+
+        except Exception:
+
+            # Remove failed user message
+            self.messages.pop()
+
+            raise
+
+    # ======================================
+    # 4. SHOW CONVERSATION HISTORY
+    # ======================================
+
+    def show_history(self):
+
+        print("\n========== CHAT HISTORY ==========\n")
+
+        conversation = self.messages[1:]
+
+        if not conversation:
+
+            print("No conversation history found.")
+
+        else:
+
+            for msg in conversation:
+
+                role = msg["role"].upper()
+                content = msg["content"]
+
+                print(f"{role}: {content}\n")
+
+        print("==================================\n")
+
+    # ======================================
+    # 5. CLEAR CONVERSATION HISTORY
+    # ======================================
+
+    def clear_history(self):
+
+        # Keep system instructions
+        self.messages = self.messages[:1]
+
+        print("\nConversation history cleared!\n")
+
+    # ======================================
+    # 6. SHOW TOKEN USAGE
+    # ======================================
+
+    def show_tokens(self):
+
+        print("\n========== TOKEN USAGE ==========")
+
+        print(f"Total tokens used: {self.total_tokens}")
+        print(f"Input tokens: {self.input_tokens}")
+        print(f"Output tokens: {self.output_tokens}")
+    
+        print("=================================\n")
+
+    # ======================================
+    # 7. CHAT METHOD
+    # ======================================
+
+    def chat(self):
+
+        print("\n================================")
+        print("       NEON AI CHATBOT")
+        print("================================")
+
+        print("Commands:")
+        print("history  - View conversation history")
+        print("clear    - Clear conversation history")
+        print("tokens   - View total tokens used")
+        print("exit     - Exit chatbot")
+
+        print("================================\n")
+        
+        encoding = tiktoken.get_encoding("cl100k_base")
+        while True:
+
+            user_input = input("You: ").strip()
+
+            # Exit chatbot
+            if user_input.lower() == "exit":
+
+                print("\nNeon_bot: Goodbye!")
+
+                break
+
+            # Show history
+            elif user_input.lower() == "history":
+
+                self.show_history()
+                continue
+
+            # Clear history
+            elif user_input.lower() == "clear":
+
+                self.clear_history()
+                continue
+
+            # Show token usage
+            elif user_input.lower() == "tokens":
+
+                self.show_tokens()
+                continue
+
+            # Ignore empty messages
+            elif not user_input:
+
+                continue
+
+            try:
+                print(encoding.encode(user_input))
+                bot_answer = self.bot(user_input)
+
+                print(f"\nNeon_bot: {bot_answer}\n")
+
+            except Exception as error:
+
+                print(f"\nError: {error}\n")
+
+        # Display final token usage
+        self.show_tokens()
 
 
 # ==========================================
-# 8. MAIN FUNCTION
-# ==========================================
-
-def main():
-
-    print("\n================================")
-    print("       AI CHATBOT")
-    print("================================")
-    print("Commands:")
-    print("history  - View previous messages")
-    print("clear    - Clear conversation")
-    print("exit     - Exit chatbot")
-    print("================================\n")
-
-    chat()
-
-
-# ==========================================
-# 9. PROGRAM ENTRY POINT
+# 8. CREATE CHATBOT OBJECT
 # ==========================================
 
 if __name__ == "__main__":
-    main()
+
+    chatbot = ChatBot()
+
+    chatbot.chat()
