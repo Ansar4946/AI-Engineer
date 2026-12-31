@@ -2,9 +2,7 @@
 import os
 from dotenv import load_dotenv
 from openai import OpenAI
-import tiktoken
-
-
+from transformers import AutoTokenizer
 
 
 # ==========================================
@@ -46,11 +44,20 @@ class ChatBot:
             }
         ]
 
-        # Initialize token counter
+        # Initialize token counters
         self.total_tokens = 0
         self.input_tokens = 0
         self.output_tokens = 0
-        
+
+        # Initialize Hugging Face tokenizer
+        print("\nLoading tokenizer...")
+
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            "meta-llama/Llama-3.1-8B"
+        )
+
+        print("Tokenizer loaded successfully!\n")
+
 
     # ======================================
     # 3. BOT METHOD
@@ -78,15 +85,20 @@ class ChatBot:
             if not response_text:
                 raise ValueError("AI returned an empty response.")
 
-            # Save AI response in history
+            # Get API token usage
+            usage = response.usage
+
+            if usage:
+
+                self.input_tokens += usage.prompt_tokens
+                self.output_tokens += usage.completion_tokens
+                self.total_tokens += usage.total_tokens
+
+            # Save AI response in conversation history
             self.messages.append({
                 "role": "assistant",
                 "content": response_text
             })
-            
-            self.input_tokens += response.usage.prompt_tokens
-            self.output_tokens += response.usage.completion_tokens
-            self.total_tokens += response.usage.total_tokens
 
             return response_text
 
@@ -97,8 +109,45 @@ class ChatBot:
 
             raise
 
+
     # ======================================
-    # 4. SHOW CONVERSATION HISTORY
+    # 4. TOKENIZATION METHOD
+    # ======================================
+
+    def tokenize_text(self, text):
+
+        # Convert text into token IDs
+        tokens = self.tokenizer.encode(
+            text,
+            add_special_tokens=False
+        )
+
+        print("\n========== TOKENIZATION ==========")
+
+        print("Original Text:", text)
+
+        print("Token IDs:", tokens)
+
+        print("Total Tokens:", len(tokens))
+
+        print("\nToken Pieces:")
+
+        for token in tokens:
+
+            token_piece = self.tokenizer.decode(
+                [token],
+                clean_up_tokenization_spaces=False
+            )
+
+            print(f"{token} = {repr(token_piece)}")
+
+        print("==================================\n")
+
+        return len(tokens)
+
+
+    # ======================================
+    # 5. SHOW CONVERSATION HISTORY
     # ======================================
 
     def show_history(self):
@@ -122,8 +171,9 @@ class ChatBot:
 
         print("==================================\n")
 
+
     # ======================================
-    # 5. CLEAR CONVERSATION HISTORY
+    # 6. CLEAR CONVERSATION HISTORY
     # ======================================
 
     def clear_history(self):
@@ -133,22 +183,24 @@ class ChatBot:
 
         print("\nConversation history cleared!\n")
 
+
     # ======================================
-    # 6. SHOW TOKEN USAGE
+    # 7. SHOW TOKEN USAGE
     # ======================================
 
     def show_tokens(self):
 
-        print("\n========== TOKEN USAGE ==========")
+        print("\n========== API TOKEN USAGE ==========")
 
         print(f"Total tokens used: {self.total_tokens}")
         print(f"Input tokens: {self.input_tokens}")
         print(f"Output tokens: {self.output_tokens}")
-    
-        print("=================================\n")
+
+        print("=====================================\n")
+
 
     # ======================================
-    # 7. CHAT METHOD
+    # 8. CHAT METHOD
     # ======================================
 
     def chat(self):
@@ -160,12 +212,11 @@ class ChatBot:
         print("Commands:")
         print("history  - View conversation history")
         print("clear    - Clear conversation history")
-        print("tokens   - View total tokens used")
+        print("tokens   - View total API tokens used")
         print("exit     - Exit chatbot")
 
         print("================================\n")
-        
-        encoding = tiktoken.get_encoding("cl100k_base")
+
         while True:
 
             user_input = input("You: ").strip()
@@ -174,7 +225,6 @@ class ChatBot:
             if user_input.lower() == "exit":
 
                 print("\nNeon_bot: Goodbye!")
-
                 break
 
             # Show history
@@ -201,7 +251,13 @@ class ChatBot:
                 continue
 
             try:
-                print(encoding.encode(user_input))
+
+                # Count user input tokens locally
+                token_count = self.tokenize_text(user_input)
+
+                print(f"Local input token count: {token_count}")
+
+                # Get AI response
                 bot_answer = self.bot(user_input)
 
                 print(f"\nNeon_bot: {bot_answer}\n")
@@ -215,7 +271,7 @@ class ChatBot:
 
 
 # ==========================================
-# 8. CREATE CHATBOT OBJECT
+# 9. CREATE CHATBOT OBJECT
 # ==========================================
 
 if __name__ == "__main__":
