@@ -1,30 +1,28 @@
 
 import os
+import time
+
 from dotenv import load_dotenv
 from openai import OpenAI
 from transformers import AutoTokenizer
-import time
 
-
-# ==========================================
-# 1. CHATBOT CLASS
-# ==========================================
 
 class ChatBot:
 
-    # ======================================
-    # 2. CONSTRUCTOR
-    # ======================================
+    # ==========================================
+    # 1. CONSTRUCTOR
+    # ==========================================
 
     def __init__(self):
 
-        # Load environment variables
         load_dotenv()
 
         api_key = os.getenv("GROQ_API_KEY")
 
         if not api_key:
-            raise ValueError("GROQ_API_KEY not found in .env file")
+            raise ValueError(
+                "GROQ_API_KEY not found in .env file"
+            )
 
         # Initialize Groq API client
         self.llm = OpenAI(
@@ -32,104 +30,269 @@ class ChatBot:
             base_url="https://api.groq.com/openai/v1"
         )
 
-        # Initialize conversation history
-        self.messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are a helpful assistant. "
-                    "Your name is Neon_bot. "
-                    "Introduce yourself in the first message. "
-                    "Give short and helpful answers."
-                )
-            }
-        ]
+        self.model = "openai/gpt-oss-20b"
 
-        # Initialize token counters
+        # System instructions
+        self.system_message = {
+            "role": "system",
+            "content": (
+                "You are a helpful assistant. "
+                "Your name is Neon_bot. "
+                "Introduce yourself in your first message. "
+                "Give short and helpful answers."
+            )
+        }
+
+        # Initialize conversation history
+        self.messages = [self.system_message.copy()]
+
+        # Token counters
         self.total_tokens = 0
         self.input_tokens = 0
         self.output_tokens = 0
 
+        # Conversation iteration
+        self.iteration = 0
+
+        # Memory configuration
+        self.summary_interval = 5
+        self.keep_recent_messages = 8
+        self.max_history_messages = 12
+
         # Initialize Hugging Face tokenizer
-        print("\nLoading tokenizer...")
+        print("\nLoading Hugging Face tokenizer...")
 
         self.tokenizer = AutoTokenizer.from_pretrained(
-            "meta-llama/Llama-3.1-8B"
+            "openai/gpt-oss-20b"
         )
 
         print("Tokenizer loaded successfully!\n")
 
+    # ==========================================
+    # 2. TOKEN USAGE TRACKING
+    # ==========================================
 
-    # ======================================
-    # 3. BOT METHOD
-    # ======================================
+    def update_token_usage(self, usage):
+
+        if usage is None:
+            return
+
+        self.input_tokens += usage.prompt_tokens or 0
+        self.output_tokens += usage.completion_tokens or 0
+        self.total_tokens += usage.total_tokens or 0
+
+    # ==========================================
+    # 3. TRIM CONVERSATION HISTORY
+    # ==========================================
+
+    def trim_messages(self, max_number=8):
+
+        system_messages = [
+            msg for msg in self.messages
+            if msg["role"] == "system"
+        ]
+
+        conversation_messages = [
+            msg for msg in self.messages
+            if msg["role"] != "system"
+        ]
+
+        trimmed_messages = conversation_messages[-max_number:]
+
+        self.messages = [
+            *system_messages,
+            *trimmed_messages
+        ]
+
+    # ==========================================
+    # 4. SUMMARIZE CONVERSATION
+    # ==========================================
+
+    def summarize_messages(self):
+
+        # Summarize every 5 successful iterations
+        if self.iteration % self.summary_interval != 0:
+            return
+
+        system_messages = [
+            msg for msg in self.messages
+            if msg["role"] == "system"
+        ]
+
+        conversation_messages = [
+            msg for msg in self.messages
+            if msg["role"] != "system"
+        ]
+
+        # Check conversation length
+        if len(conversation_messages) <= self.max_history_messages:
+            return
+
+        # Separate old and recent messages
+        early_messages = conversation_messages[
+            :-self.keep_recent_messages
+        ]
+
+        recent_messages = conversation_messages[
+            -self.keep_recent_messages:
+        ]
+
+        print("\n[Memory] Summarizing older messages...")
+
+        try:
+
+            # Generate conversation summary
+            response = self.llm.chat.completions.create(
+
+                model=self.model,
+
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Summarize the conversation concisely. "
+                            "Preserve important facts, user preferences, "
+                            "decisions and technical context. "
+                            "Do not invent information."
+                        )
+                    },
+
+                    # Include previous summaries if available
+                    *system_messages[1:],
+
+                    *early_messages
+                ]
+            )
+
+            summary_text = response.choices[
+                0
+            ].message.content
+
+            if not summary_text:
+                return
+
+            # Track summarization token usage
+            self.update_token_usage(response.usage)
+
+            # Create updated summary
+            summary_message = {
+                "role": "system",
+                "content": (
+                    "Summary of earlier conversation:\n"
+                    + summary_text
+                )
+            }
+
+            # Rebuild conversation history
+            self.messages = [
+                system_messages[0],
+                summary_message,
+                *recent_messages
+            ]
+
+            print("[Memory] Summary created successfully!\n")
+
+        except Exception as error:
+
+            print(
+                f"\n[Memory] Summarization error: {error}\n"
+            )
+
+    # ==========================================
+    # 5. BOT METHOD - STREAMING RESPONSE
+    # ==========================================
 
     def bot(self, message):
 
-        # Add user message to history
+        # Add user message
         self.messages.append({
             "role": "user",
             "content": message
         })
 
+        response_text = ""
+
         try:
 
-            # Send conversation to Groq API
-            response = self.llm.chat.completions.create(
-                model="openai/gpt-oss-20b",
-                messages=self.messages
-                stream : True
+            # Request streaming response
+            stream = self.llm.chat.completions.create(
+
+                model=self.model,
+
+                messages=self.messages,
+
+                stream=True,
+
+                stream_options={
+                    "include_usage": True
+                }
             )
-            
-            response_text =''
-            # Extract AI response
-            for chunk in response:
-                 if chunk.choices:
-                    delta = chunk.choices[0].delta.content
-                 if delta:
-                     print(delta , end='' , flush = True) 
-                     
-                     response_text +=delta 
-                     time.sleep(0.05) 
-                      
-                 if chunk.usage: 
-                     self.input_tokens += chunk.prompt_tokens
-                     self.output_tokens += chunk.completion_tokens
-                     self.total_tokens += chunk.total_tokens
-                     
-            # response_text = response.choices[0].message.content
 
-            # if not response_text:
-            #     raise ValueError("AI returned an empty response.")
+            print("\nNeon_bot: ", end="", flush=True)
 
-            # # Get API token usage
-            # usage = response.usage
+            # Process streaming chunks
+            for chunk in stream:
 
-            # if usage:
+                # Extract API token usage
+                if chunk.usage is not None:
 
-                # self.input_tokens += usage.prompt_tokens
-                # self.output_tokens += usage.completion_tokens
-                # self.total_tokens += usage.total_tokens
+                    self.update_token_usage(
+                        chunk.usage
+                    )
 
-            # Save AI response in conversation history
-            # self.messages.append({
-            #     "role": "assistant",
-            #     "content": response_text
-            # })
+                # Check if chunk contains choices
+                if not chunk.choices:
+                    continue
+
+                delta = chunk.choices[0].delta.content
+
+                if delta:
+
+                    print(
+                        delta,
+                        end="",
+                        flush=True
+                    )
+
+                    response_text += delta
+
+                    time.sleep(0.02)
+
+            print()
+
+            if not response_text:
+                raise ValueError(
+                    "AI returned an empty response."
+                )
+
+            # Save assistant response
+            self.messages.append({
+                "role": "assistant",
+                "content": response_text
+            })
+
+            # Increase successful conversation iterations
+            self.iteration += 1
+
+            # Summarize conversation when required
+            self.summarize_messages()
 
             return response_text
 
         except Exception:
 
             # Remove failed user message
-            self.messages.pop()
+            if (
+                self.messages
+                and self.messages[-1]["role"] == "user"
+            ):
+                self.messages.pop()
 
             raise
 
-
-    # ======================================
-    # 4. TOKENIZATION METHOD
-    # ======================================
+    # ==========================================
+    # 6. TOKENIZATION METHOD
+    # ==========================================
 
     def tokenize_text(self, text):
 
@@ -156,22 +319,26 @@ class ChatBot:
                 clean_up_tokenization_spaces=False
             )
 
-            print(f"{token} = {repr(token_piece)}")
+            print(
+                f"{token} = {repr(token_piece)}"
+            )
 
         print("==================================\n")
 
         return len(tokens)
 
-
-    # ======================================
-    # 5. SHOW CONVERSATION HISTORY
-    # ======================================
+    # ==========================================
+    # 7. SHOW CONVERSATION HISTORY
+    # ==========================================
 
     def show_history(self):
 
         print("\n========== CHAT HISTORY ==========\n")
 
-        conversation = self.messages[1:]
+        conversation = [
+            msg for msg in self.messages
+            if msg["role"] != "system"
+        ]
 
         if not conversation:
 
@@ -188,37 +355,39 @@ class ChatBot:
 
         print("==================================\n")
 
-
-    # ======================================
-    # 6. CLEAR CONVERSATION HISTORY
-    # ======================================
+    # ==========================================
+    # 8. CLEAR CONVERSATION HISTORY
+    # ==========================================
 
     def clear_history(self):
 
-        # Keep system instructions
-        self.messages = self.messages[:1]
+        self.messages = [
+            self.system_message.copy()
+        ]
+
+        self.iteration = 0
 
         print("\nConversation history cleared!\n")
 
-
-    # ======================================
-    # 7. SHOW TOKEN USAGE
-    # ======================================
+    # ==========================================
+    # 9. SHOW TOKEN USAGE
+    # ==========================================
 
     def show_tokens(self):
 
         print("\n========== API TOKEN USAGE ==========")
 
         print(f"Total tokens used: {self.total_tokens}")
+
         print(f"Input tokens: {self.input_tokens}")
+
         print(f"Output tokens: {self.output_tokens}")
 
         print("=====================================\n")
 
-
-    # ======================================
-    # 8. CHAT METHOD
-    # ======================================
+    # ==========================================
+    # 10. CHAT METHOD
+    # ==========================================
 
     def chat(self):
 
@@ -238,57 +407,55 @@ class ChatBot:
 
             user_input = input("You: ").strip()
 
-            # Exit chatbot
             if user_input.lower() == "exit":
 
                 print("\nNeon_bot: Goodbye!")
                 break
 
-            # Show history
             elif user_input.lower() == "history":
 
                 self.show_history()
                 continue
 
-            # Clear history
             elif user_input.lower() == "clear":
 
                 self.clear_history()
                 continue
 
-            # Show token usage
             elif user_input.lower() == "tokens":
 
                 self.show_tokens()
                 continue
 
-            # Ignore empty messages
             elif not user_input:
 
                 continue
 
             try:
 
-                # Count user input tokens locally
-                token_count = self.tokenize_text(user_input)
+                # Count local Hugging Face tokens
+                token_count = self.tokenize_text(
+                    user_input
+                )
 
-                print(f"Local input token count: {token_count}")
+                print(
+                    f"Local input token count: {token_count}"
+                )
 
                 # Get AI response
-                bot_answer = self.bot(user_input)
+                self.bot(user_input)
 
-                print(f"\nNeon_bot: {bot_answer}\n")
+                print()
 
             except Exception as error:
 
                 print(f"\nError: {error}\n")
 
-        # Display final token usage
         self.show_tokens()
 
 
 # ==========================================
-# 9. CREATE CHATBOT OBJECT
+# 11. CREATE CHATBOT OBJECT
 # ==========================================
 
 if __name__ == "__main__":
