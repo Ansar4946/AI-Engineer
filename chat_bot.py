@@ -3,6 +3,7 @@ import os
 from dotenv import load_dotenv
 from openai import OpenAI
 from transformers import AutoTokenizer
+import time
 
 
 # ==========================================
@@ -77,28 +78,44 @@ class ChatBot:
             response = self.llm.chat.completions.create(
                 model="openai/gpt-oss-20b",
                 messages=self.messages
+                stream : True
             )
-
+            
+            response_text =''
             # Extract AI response
-            response_text = response.choices[0].message.content
+            for chunk in response:
+                 if chunk.choices:
+                    delta = chunk.choices[0].delta.content
+                 if delta:
+                     print(delta , end='' , flush = True) 
+                     
+                     response_text +=delta 
+                     time.sleep(0.05) 
+                      
+                 if chunk.usage: 
+                     self.input_tokens += chunk.prompt_tokens
+                     self.output_tokens += chunk.completion_tokens
+                     self.total_tokens += chunk.total_tokens
+                     
+            # response_text = response.choices[0].message.content
 
-            if not response_text:
-                raise ValueError("AI returned an empty response.")
+            # if not response_text:
+            #     raise ValueError("AI returned an empty response.")
 
-            # Get API token usage
-            usage = response.usage
+            # # Get API token usage
+            # usage = response.usage
 
-            if usage:
+            # if usage:
 
-                self.input_tokens += usage.prompt_tokens
-                self.output_tokens += usage.completion_tokens
-                self.total_tokens += usage.total_tokens
+                # self.input_tokens += usage.prompt_tokens
+                # self.output_tokens += usage.completion_tokens
+                # self.total_tokens += usage.total_tokens
 
             # Save AI response in conversation history
-            self.messages.append({
-                "role": "assistant",
-                "content": response_text
-            })
+            # self.messages.append({
+            #     "role": "assistant",
+            #     "content": response_text
+            # })
 
             return response_text
 
